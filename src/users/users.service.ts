@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import * as bcrypt from 'bcrypt';
@@ -8,6 +8,8 @@ import { ConflictError, NotFoundError } from '../common/errors';
 
 @Injectable()
 export class UsersService {
+  private readonly logger = new Logger(UsersService.name);
+
   constructor(@InjectModel(User.name) private userModel: Model<UserDocument>) {}
 
   async create(data: {
@@ -105,28 +107,56 @@ export class UsersService {
     userId: string,
     providerUserId: string,
   ): Promise<UserDocument> {
+    this.logger.log(
+      `[USERS_SERVICE] markAsMigrated called | service: ${service} | userId: ${userId} | providerUserId: ${providerUserId}`,
+    );
+
+    this.logger.log(
+      `[USERS_SERVICE] Finding user by ID: ${userId}, service: ${service}`,
+    );
     const user = await this.findById(service, userId);
 
     if (!user) {
+      this.logger.warn(
+        `[USERS_SERVICE_ERROR] User not found | service: ${service} | userId: ${userId}`,
+      );
       throw new NotFoundError('USER_NOT_FOUND');
     }
 
+    this.logger.log(
+      `[USERS_SERVICE] User found | id: ${user._id.toString()} | email: ${user.email} | is_migrated: ${user.is_migrated} | current_provider_user_id: ${user.provider_user_id || 'null'}`,
+    );
+
     // If already migrated with same provider_user_id, return success
     if (user.is_migrated && user.provider_user_id === providerUserId) {
+      this.logger.log(
+        `[USERS_SERVICE] User already migrated with same provider_user_id | returning existing user`,
+      );
       return user;
     }
 
     // If already migrated with different provider_user_id, conflict
     if (user.is_migrated && user.provider_user_id !== providerUserId) {
+      this.logger.warn(
+        `[USERS_SERVICE_ERROR] Migration conflict | current_provider_user_id: ${user.provider_user_id} | new_provider_user_id: ${providerUserId}`,
+      );
       throw new ConflictError('MIGRATION_CONFLICT');
     }
 
     // Mark as migrated and set provider information
+    this.logger.log(
+      `[USERS_SERVICE] Marking user as migrated | setting provider: workos | provider_user_id: ${providerUserId}`,
+    );
     user.is_migrated = true;
     user.provider = 'workos';
     user.provider_user_id = providerUserId;
 
-    return user.save();
+    const savedUser = await user.save();
+    this.logger.log(
+      `[USERS_SERVICE_SUCCESS] User marked as migrated | id: ${savedUser._id.toString()} | is_migrated: ${savedUser.is_migrated} | provider_user_id: ${savedUser.provider_user_id}`,
+    );
+
+    return savedUser;
   }
 
   async findByEmail(
